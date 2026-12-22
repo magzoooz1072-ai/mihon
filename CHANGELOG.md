@@ -48,6 +48,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Match Komga, Kavita and Suwayomi enhanced trackers to their sources by source ID instead of class name ([@AwkwardPeak7](https://github.com/AwkwardPeak7)) ([#4419](https://github.com/mihonapp/mihon/pull/4419))
 - Use Material3 ModalBottomSheet instead of a vendored one for phones in AdaptiveSheet ([@AntsyLich](https://github.com/AntsyLich))
 - Browse an extension's sources from the extensions list without installing it ([@magzoooz1072-ai](https://github.com/magzoooz1072-ai))
+- Watch videos in fullscreen when opening a source's website in the app, and stop them when leaving it ([@magzoooz1072-ai](https://github.com/magzoooz1072-ai))
 - Search by genre across every extension at once, installed or not (Browse → Extensions → Search by genre) ([@magzoooz1072-ai](https://github.com/magzoooz1072-ai))
 - Filter the extensions list by content warning, such as 18+ ([@magzoooz1072-ai](https://github.com/magzoooz1072-ai))
 

@@ -40,6 +40,7 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSearchEvent
 import eu.kanade.tachiyomi.ui.home.TabEvent
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.launchOrToast
 import eu.kanade.tachiyomi.util.system.startActivityOrToast
@@ -60,7 +61,6 @@ import mihon.core.navigation.MangaRoute
 import mihon.core.navigation.MigrationConfigRoute
 import mihon.core.navigation.Navigator
 import mihon.core.navigation.TrackInfoDialogRoute
-import mihon.core.navigation.WebViewRoute
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.presentation.core.util.isTabletUi
 import tachiyomi.core.common.util.system.logcat
@@ -128,7 +128,7 @@ fun MangaScreen(
         },
         onWebViewClicked = {
             openMangaInWebView(
-                navigator,
+                context,
                 viewModel.manga,
                 viewModel.source,
             )
@@ -331,15 +331,9 @@ private fun getMangaUrl(manga_: Manga?, source_: Source?): String? {
     }
 }
 
-private fun openMangaInWebView(navigator: Navigator, manga_: Manga?, source_: Source?) {
+private fun openMangaInWebView(context: Context, manga_: Manga?, source_: Source?) {
     getMangaUrl(manga_, source_)?.let { url ->
-        navigator.push(
-            WebViewRoute(
-                url = url,
-                initialTitle = manga_?.title,
-                sourceId = source_?.id,
-            ),
-        )
+        context.startActivity(WebViewActivity.newIntent(context, url, source_?.id, manga_?.title))
     }
 }
 

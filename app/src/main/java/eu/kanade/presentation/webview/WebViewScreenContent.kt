@@ -3,6 +3,7 @@ package eu.kanade.presentation.webview
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.os.Message
+import android.view.View
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.kevinnzou.web.AccompanistWebChromeClient
 import com.kevinnzou.web.AccompanistWebViewClient
 import com.kevinnzou.web.LoadingState
@@ -177,8 +179,22 @@ fun WebViewScreenContent(
         }
     }
 
+    var fullscreenVideo by remember { mutableStateOf<FullscreenVideo?>(null) }
+
     val webChromeClient = remember {
         object : AccompanistWebChromeClient() {
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                if (fullscreenVideo != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+                fullscreenVideo = FullscreenVideo(view, callback)
+            }
+
+            override fun onHideCustomView() {
+                fullscreenVideo = null
+            }
+
             override fun onCreateWindow(
                 view: WebView,
                 isDialog: Boolean,
@@ -243,6 +259,12 @@ fun WebViewScreenContent(
     }
 
     BackHandler(windowStack.size > 1, popState)
+
+    LifecycleStartEffect(currentWindow) {
+        currentWindow.webView?.onResume()
+        // Otherwise a video keeps playing after leaving the app
+        onStopOrDispose { currentWindow.webView?.onPause() }
+    }
 
     Scaffold(
         topBar = {
@@ -395,4 +417,6 @@ fun WebViewScreenContent(
             )
         }
     }
+
+    fullscreenVideo?.let { FullscreenVideoContent(it) }
 }

@@ -16,6 +16,7 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
+import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
 import mihon.core.navigation.BrowseSourceRoute
 import mihon.core.navigation.ExtensionDetailsRoute
@@ -23,7 +24,6 @@ import mihon.core.navigation.ExtensionFilterRoute
 import mihon.core.navigation.ExtensionStoresRoute
 import mihon.core.navigation.GenreSearchRoute
 import mihon.core.navigation.LocalNavigator
-import mihon.core.navigation.WebViewRoute
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.TravelExplore
 import tachiyomi.domain.source.interactor.GetRemoteManga
@@ -107,13 +107,7 @@ fun extensionsTab(
                 onClickUpdateAll = extensionsViewModel::updateAllExtensions,
                 onOpenWebView = { extension ->
                     extension.sources.getOrNull(0)?.let {
-                        navigator.push(
-                            WebViewRoute(
-                                url = it.baseUrl,
-                                initialTitle = it.name,
-                                sourceId = it.id,
-                            ),
-                        )
+                        context.startActivity(WebViewActivity.newIntent(context, it.baseUrl, it.id, it.name))
                     }
                 },
                 onInstallExtension = installExtension,
