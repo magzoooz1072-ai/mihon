@@ -312,7 +312,7 @@ private fun ExtensionContent(
 }
 
 @Composable
-private fun ContentWarningFilter(
+internal fun ContentWarningFilter(
     selected: ContentWarning?,
     onSelect: (ContentWarning?) -> Unit,
     modifier: Modifier = Modifier,

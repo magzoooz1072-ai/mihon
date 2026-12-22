@@ -21,8 +21,11 @@ import mihon.core.navigation.BrowseSourceRoute
 import mihon.core.navigation.ExtensionDetailsRoute
 import mihon.core.navigation.ExtensionFilterRoute
 import mihon.core.navigation.ExtensionStoresRoute
+import mihon.core.navigation.GenreSearchRoute
 import mihon.core.navigation.LocalNavigator
 import mihon.core.navigation.WebViewRoute
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.TravelExplore
 import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -57,6 +60,11 @@ fun extensionsTab(
         badgeNumber = updatesCount.takeIf { it > 0 },
         searchEnabled = true,
         actions = listOf(
+            AppBar.Action(
+                title = stringResource(MR.strings.action_search_by_genre),
+                icon = MaterialSymbols.Rounded.TravelExplore,
+                onClick = { navigator.push(GenreSearchRoute) },
+            ),
             AppBar.OverflowAction(
                 title = stringResource(MR.strings.action_filter),
                 onClick = { navigator.push(ExtensionFilterRoute) },

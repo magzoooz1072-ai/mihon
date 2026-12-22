@@ -31,6 +31,7 @@ import eu.kanade.tachiyomi.ui.browse.migration.search.MigrateSearchScreen
 import eu.kanade.tachiyomi.ui.browse.migration.search.MigrateSourceSearchScreen
 import eu.kanade.tachiyomi.ui.browse.source.SourcesFilterScreen
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
+import eu.kanade.tachiyomi.ui.browse.source.genresearch.GenreSearchScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.deeplink.DeepLinkScreen
@@ -82,6 +83,10 @@ fun EntryProviderScope<NavKey>.appEntries() {
 
     entry<GlobalSearchRoute> { route ->
         GlobalSearchScreen(route.searchQuery, route.extensionFilter)
+    }
+
+    entry<GenreSearchRoute> {
+        GenreSearchScreen()
     }
 
     entry<UpcomingRoute> {

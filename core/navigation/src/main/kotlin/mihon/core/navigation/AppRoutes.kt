@@ -39,6 +39,9 @@ data class GlobalSearchRoute(
 ) : NavKey
 
 @Serializable
+data object GenreSearchRoute : NavKey
+
+@Serializable
 data object UpcomingRoute : NavKey
 
 @Serializable

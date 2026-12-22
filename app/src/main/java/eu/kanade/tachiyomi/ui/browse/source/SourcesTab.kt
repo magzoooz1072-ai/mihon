@@ -12,6 +12,7 @@ import eu.kanade.presentation.components.TabContent
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import mihon.core.navigation.BrowseSourceRoute
+import mihon.core.navigation.GenreSearchRoute
 import mihon.core.navigation.GlobalSearchRoute
 import mihon.core.navigation.LocalNavigator
 import mihon.core.navigation.SourcesFilterRoute
@@ -39,6 +40,10 @@ fun sourcesTab(): TabContent {
                 title = stringResource(MR.strings.action_filter),
                 icon = MaterialSymbols.Rounded.FilterList,
                 onClick = { navigator.push(SourcesFilterRoute) },
+            ),
+            AppBar.OverflowAction(
+                title = stringResource(MR.strings.action_search_by_genre),
+                onClick = { navigator.push(GenreSearchRoute) },
             ),
         ),
         content = { contentPadding, snackbarHostState ->

@@ -73,6 +73,10 @@
     <string name="action_search_hint">Search…</string>
     <string name="action_search_settings">Search settings</string>
     <string name="action_global_search">Global search</string>
+    <string name="action_search_by_genre">Search by genre</string>
+    <string name="genre_search_hint">Type a genre…</string>
+    <string name="genre_search_progress">Searched %1$d of %2$d sources</string>
+    <string name="genre_search_blocked">This genre can\'t be searched</string>
     <string name="action_select_all">Select all</string>
     <string name="action_select_inverse">Select inverse</string>
     <string name="action_mark_as_read">Mark as read</string>

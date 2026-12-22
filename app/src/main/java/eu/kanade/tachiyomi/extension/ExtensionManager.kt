@@ -98,7 +98,7 @@ class ExtensionManager(
     val notLoadedExtensionsFlow = notLoadedExtensionMapFlow.mapExtensionsWhenInitialized()
 
     // Extensions browsed without being installed. Only those with library entries outlive the process.
-    private val previewMutex = Mutex()
+    private val previewMutexes = ConcurrentHashMap<String, Mutex>()
     private val previews = ConcurrentHashMap<String, Extension.Loaded>()
 
     init {
@@ -299,7 +299,7 @@ class ExtensionManager(
     /**
      * Brings back the previews that library entries depend on and discards the rest.
      */
-    private suspend fun restorePreviews() = previewMutex.withLock {
+    private suspend fun restorePreviews() {
         try {
             val librarySourceIds = getFavorites.await().mapTo(HashSet()) { it.source }
             ExtensionLoader.getPreviewFiles(context).forEach { file ->
@@ -334,14 +334,20 @@ class ExtensionManager(
      * @return the id of that source.
      * @throws Exception if the apk can't be downloaded, verified or loaded.
      */
-    suspend fun previewExtension(extension: Extension.Available): Long = previewMutex.withLock {
+    suspend fun previewExtension(extension: Extension.Available): Long {
+        initialized.await()
+        // Sources of the same extension share its apk, so only one of them should download it
+        return previewMutexes.getOrPut(extension.apkUrl) { Mutex() }.withLock { loadPreview(extension) }
+    }
+
+    private suspend fun loadPreview(extension: Extension.Available): Long {
         val sourceId = extension.sources.first().id
         val isAlreadyLoaded = previews.values.any { preview ->
             preview.versionCode == extension.versionCode &&
                 extension.store.signingKey in preview.signatures &&
                 preview.sources.any { it.id == sourceId }
         }
-        if (isAlreadyLoaded) return@withLock sourceId
+        if (isAlreadyLoaded) return sourceId
 
         val file = ExtensionLoader.getPreviewFile(context, extension)
         // A read-only file from an earlier attempt can't be written over
@@ -365,7 +371,7 @@ class ExtensionManager(
             file.delete()
             throw e
         }
-        sourceId
+        return sourceId
     }
 
     fun getPreviewSource(sourceId: Long): Source? {
