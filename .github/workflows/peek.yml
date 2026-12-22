@@ -18,10 +18,25 @@ jobs:
           java-version-file: .github/.java-version
           distribution: temurin
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # Android only installs an update that's signed with the same key as the app it replaces
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: signing-key
+      - name: Create the signing key
+        run: |
+          mkdir -p ~/.android
+          test -f ~/.android/debug.keystore || keytool -genkeypair -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10950 -dname "CN=Manga Peek"
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
+          keytool -list -keystore ~/.android/debug.keystore -storepass android
       # No -Pdist, which leaves telemetry and the update checker out
       - run: ./gradlew assembleRelease
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: manga-peek-arm64
           path: app/build/outputs/apk/release/app-arm64-v8a-release.apk
+      - name: Show the certificate
+        run: $(ls -d $ANDROID_HOME/build-tools/*/ | tail -1)apksigner verify --print-certs app/build/outputs/apk/release/app-arm64-v8a-release.apk
       - run: ./gradlew check --continue
