@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.extension.util.ExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The manager of extensions installed as another apk which extend the available sources. It handles
@@ -93,7 +95,18 @@ class ExtensionManager(
     private val notLoadedExtensionMapFlow = MutableStateFlow(emptyMap<String, Extension.NotLoaded>())
     val notLoadedExtensionsFlow = notLoadedExtensionMapFlow.mapExtensionsWhenInitialized()
 
+    // Extensions browsed without being installed. They only live as long as the process does.
+    private val previewMutex = Mutex()
+    private val previews = ConcurrentHashMap<String, Extension.Loaded>()
+
     init {
+        scope.launch(Dispatchers.IO) {
+            previewMutex.withLock {
+                // Left over from an earlier run, nothing refers to them anymore
+                if (previews.isEmpty()) ExtensionLoader.clearPreviews(context)
+            }
+        }
+
         scope.launch(Dispatchers.IO) {
             loadExtensions()
             ExtensionInstallReceiver(InstallationListener(), scope).register(context)
@@ -284,6 +297,44 @@ class ExtensionManager(
         val update = extension.findUpdate(availableExtensionListFlow.value) ?: return emptyFlow()
         val isUpdateForPrivatelyInstalled = !extension.isShared
         return installer.downloadAndInstall(update, isUpdateForPrivatelyInstalled)
+    }
+
+    /**
+     * Makes the sources of an extension usable without installing it. Its apk is kept in the cache and
+     * its sources are only known to [getPreviewSource], so they aren't listed among the installed ones.
+     *
+     * @throws Exception if the apk can't be downloaded, verified or loaded.
+     */
+    suspend fun previewExtension(extension: Extension.Available): Extension.Loaded = previewMutex.withLock {
+        previews[extension.pkgName]
+            ?.takeIf { it.versionCode == extension.versionCode && extension.store.signingKey in it.signatures }
+            ?.let { return@withLock it }
+
+        val file = ExtensionLoader.getPreviewFile(context, extension)
+        // A read-only file from an earlier attempt can't be written over
+        file.delete()
+        try {
+            installer.downloadVerified(extension, file)
+            when (val result = ExtensionLoader.loadPreview(context, file)) {
+                is Extension.Loaded -> result.also { previews[extension.pkgName] = it }
+                is Extension.NotLoaded -> {
+                    val reason = result.reason
+                    throw Exception(
+                        (reason as? Extension.NotLoaded.Reason.Failed)?.message ?: reason.toString(),
+                    )
+                }
+                null -> throw Exception("Not an extension")
+            }
+        } catch (e: Throwable) {
+            file.delete()
+            throw e
+        }
+    }
+
+    fun getPreviewSource(sourceId: Long): Source? {
+        return previews.values.firstNotNullOfOrNull { extension ->
+            extension.sources.find { it.id == sourceId }
+        }
     }
 
     fun cancelInstallUpdateExtension(extension: Extension) {

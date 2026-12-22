@@ -77,11 +77,11 @@ class AndroidSourceManager(
     private suspend fun sourcesMap(): Map<Long, Source> = sourcesMapFlow.filterNotNull().first()
 
     override suspend fun get(sourceKey: Long): Source? {
-        return sourcesMap()[sourceKey]
+        return sourcesMap()[sourceKey] ?: getPreviewSource(sourceKey)
     }
 
     override suspend fun getOrStub(sourceKey: Long): Source {
-        return sourcesMap()[sourceKey] ?: stubSourcesMap.getOrPut(sourceKey) {
+        return sourcesMap()[sourceKey] ?: getPreviewSource(sourceKey) ?: stubSourcesMap.getOrPut(sourceKey) {
             createStubSource(sourceKey)
         }
     }
@@ -97,6 +97,17 @@ class AndroidSourceManager(
     override suspend fun getStubSources(): List<StubSource> {
         val onlineSourceIds = getOnlineSources().map { it.id }
         return stubSourcesMap.values.filterNot { it.id in onlineSourceIds }
+    }
+
+    /**
+     * Sources being previewed resolve by id but are left out of every listing. Their name is still
+     * remembered, for entries that end up in the library.
+     */
+    private fun getPreviewSource(sourceKey: Long): Source? {
+        val source = extensionManager.getPreviewSource(sourceKey) ?: return null
+        val stub = StubSource.from(source)
+        if (stubSourcesMap.put(sourceKey, stub) != stub) registerStubSource(stub)
+        return source
     }
 
     private fun registerStubSource(source: StubSource) {

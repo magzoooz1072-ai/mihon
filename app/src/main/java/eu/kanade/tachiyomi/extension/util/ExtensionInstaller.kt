@@ -73,28 +73,7 @@ class ExtensionInstaller(
             val tmpFile = File(context.cacheDir, "extension_${extension.pkgName}.apk")
             try {
                 step.value = InstallStep.Downloading
-                val request = Request.Builder().url(extension.apkUrl).build()
-                httpClient.newCall(request).await().use { response ->
-                    if (!response.isSuccessful) {
-                        throw Exception("Failed to download extension")
-                    }
-                    // Interruptible so cancelInstall stops the body read too
-                    runInterruptible {
-                        response.body.byteStream().use { input ->
-                            tmpFile.outputStream().use { output ->
-                                input.copyTo(output)
-                            }
-                        }
-                    }
-                }
-
-                // The store's index names the apk, but nothing ties what's served there to the store's key
-                val packageInfo = ExtensionLoader.getArchivePackageInfo(context, tmpFile)
-                    ?.takeIf { extension.store.signingKey in ExtensionLoader.getSignatures(it).orEmpty() }
-                if (packageInfo == null) {
-                    tmpFile.delete()
-                    throw Exception("Extension isn't signed with the key of ${extension.store.name}")
-                }
+                val packageInfo = downloadVerified(extension, tmpFile)
 
                 ensureActive()
                 step.value = InstallStep.Installing
@@ -114,6 +93,36 @@ class ExtensionInstaller(
                 activeSteps.remove(downloadId)
                 job.cancel()
             }
+    }
+
+    /**
+     * Downloads the apk of [extension] to [target], which is deleted again if it isn't signed with the
+     * key of the store that listed it.
+     */
+    suspend fun downloadVerified(extension: Extension.Available, target: File): PackageInfo {
+        val request = Request.Builder().url(extension.apkUrl).build()
+        httpClient.newCall(request).await().use { response ->
+            if (!response.isSuccessful) {
+                throw Exception("Failed to download extension")
+            }
+            // Interruptible so cancelling stops the body read too
+            runInterruptible {
+                response.body.byteStream().use { input ->
+                    target.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+        }
+
+        // The store's index names the apk, but nothing ties what's served there to the store's key
+        val packageInfo = ExtensionLoader.getArchivePackageInfo(context, target)
+            ?.takeIf { extension.store.signingKey in ExtensionLoader.getSignatures(it).orEmpty() }
+        if (packageInfo == null) {
+            target.delete()
+            throw Exception("Extension isn't signed with the key of ${extension.store.name}")
+        }
+        return packageInfo
     }
 
     /**

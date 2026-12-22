@@ -99,6 +99,40 @@ internal object ExtensionLoader {
         File(getPrivateExtensionDir(context), "$pkgName.$PRIVATE_EXTENSION_EXTENSION").delete()
     }
 
+    private fun getPreviewDir(context: Context) = File(context.codeCacheDir, "ext_previews")
+
+    fun getPreviewFile(context: Context, extension: Extension.Available): File {
+        val dir = getPreviewDir(context).apply { mkdirs() }
+        return File(dir, "${extension.pkgName}-${extension.versionCode}.apk")
+    }
+
+    fun clearPreviews(context: Context) {
+        getPreviewDir(context).deleteRecursively()
+    }
+
+    /**
+     * Loads the sources of an extension straight from its apk, without installing it. The same checks
+     * as for an installed extension apply, trust included.
+     */
+    suspend fun loadPreview(context: Context, file: File): Extension.Installed? {
+        // Android 14+ refuses to load code from writable files
+        file.setReadOnly()
+
+        val packageInfo = getArchivePackageInfo(context, file)
+            ?.takeIf { isPackageAnExtension(it) }
+            ?: return null
+        packageInfo.applicationInfo?.fixBasePaths(file.absolutePath)
+
+        return loadExtensionCatching(
+            context = context,
+            extensionInfo = ExtensionInfo(packageInfo = packageInfo, isShared = false),
+            trustExtension = context.appGraph.trustExtension,
+            stores = context.appGraph.extensionStoreRepository.getAll(),
+            enabledContentWarnings = context.appGraph.sourcePreferences.enabledContentWarnings.get(),
+            applyContentWarningsToInstalled = false,
+        )
+    }
+
     fun getArchivePackageInfo(context: Context, file: File): PackageInfo? {
         return context.packageManager.getPackageArchiveInfo(file.absolutePath, PACKAGE_FLAGS)
     }

@@ -16,12 +16,18 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.WhileSubscribed
@@ -36,7 +42,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import logcat.LogPriority
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.source.model.legacyLang
 import tachiyomi.i18n.MR
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -52,6 +64,12 @@ class ExtensionsViewModel(
 ) : ViewModel() {
 
     private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
+
+    private val previewJobs = ConcurrentHashMap<String, Job>()
+
+    // Not replayed, so a preview that's ready after the user left the tab doesn't navigate on return
+    val previewReady: SharedFlow<Preview>
+        field = MutableSharedFlow<Preview>(extraBufferCapacity = 1)
 
     // Public so BrowseTab's search bar can observe it without subscribing to the whole state.
     val searchQuery: StateFlow<String?>
@@ -181,6 +199,30 @@ class ExtensionsViewModel(
         }
     }
 
+    fun previewExtension(extension: Extension.Available) {
+        if (currentDownloads.value[extension.pkgName]?.isCompleted() == false) return
+        addDownloadState(extension, InstallStep.Downloading)
+
+        previewJobs[extension.pkgName] = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val enabledLanguages = preferences.enabledLanguages.get()
+                val sources = extensionManager.previewExtension(extension).sources
+                    .sortedByDescending { it.legacyLang in enabledLanguages }
+                check(sources.isNotEmpty()) { "No sources" }
+                previewReady.emit(Preview(extension.name, sources))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Failed to preview ${extension.pkgName}" }
+                withContext(Dispatchers.Main) {
+                    context.toast(context.stringResource(MR.strings.ext_preview_failed, e.message.orEmpty()))
+                }
+            } finally {
+                removeDownloadState(extension)
+            }
+        }
+    }
+
     fun updateExtension(extension: Extension.Installed) {
         viewModelScope.launch(Dispatchers.IO) {
             extensionManager.updateExtension(extension).collectToInstallUpdate(extension)
@@ -188,6 +230,7 @@ class ExtensionsViewModel(
     }
 
     fun cancelInstallUpdateExtension(extension: Extension) {
+        previewJobs.remove(extension.pkgName)?.cancel()
         extensionManager.cancelInstallUpdateExtension(extension)
         removeDownloadState(extension)
     }
@@ -227,6 +270,11 @@ class ExtensionsViewModel(
     fun trustExtension(extension: Extension.NotLoaded) {
         extensionManager.trust(extension)
     }
+
+    data class Preview(
+        val name: String,
+        val sources: List<Source>,
+    )
 
     @Immutable
     data class State(
