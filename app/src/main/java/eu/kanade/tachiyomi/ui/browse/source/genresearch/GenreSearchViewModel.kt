@@ -15,14 +15,19 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
+import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -34,10 +39,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.domain.extension.model.ContentWarning
 import mihon.domain.manga.model.toDomainManga
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.jsoup.Jsoup
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
@@ -54,6 +65,7 @@ class GenreSearchViewModel(
     private val getExtensions: GetExtensionsByType,
     private val networkToLocalManga: NetworkToLocalManga,
     private val getManga: GetManga,
+    private val networkHelper: NetworkHelper,
 ) : ViewModel() {
 
     val state: StateFlow<State>
@@ -103,6 +115,10 @@ class GenreSearchViewModel(
 
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob(viewModelScope.coroutineContext.job))
         searchScope = scope
+        if (isVideoGenre(genre)) {
+            scope.launch { searchVideos(contentWarning) }
+            return
+        }
         scope.launch {
             val targets = getTargets(contentWarning)
             val newSession = Session(genre, targets)
@@ -127,7 +143,68 @@ class GenreSearchViewModel(
         repeat(PARALLEL_SEARCHES) { launch { work(session) } }
     }
 
-    private suspend fun getTargets(contentWarning: ContentWarning?): List<Target> {
+    /**
+     * Looks for videos on the website of every source. Only needs one page of each, so unlike other genres
+     * they're all searched right away.
+     */
+    private suspend fun searchVideos(contentWarning: ContentWarning?) {
+        val sites = getSites(contentWarning)
+        state.update { it.copy(total = sites.size) }
+
+        val permits = Semaphore(PARALLEL_SEARCHES)
+        coroutineScope {
+            sites.forEach { site ->
+                launch {
+                    val videoUrl = permits.withPermit { findVideos(site) }
+                    ensureActive()
+                    state.update {
+                        it.copy(
+                            searched = it.searched + 1,
+                            videoSites = it.videoSites + listOfNotNull(videoUrl?.let { url -> site.copy(url = url) }),
+                        )
+                    }
+                }
+            }
+        }
+        state.update { it.copy(isLoading = false) }
+    }
+
+    private suspend fun findVideos(site: VideoSite): String? {
+        return try {
+            withTimeoutOrNull(SOURCE_TIMEOUT) {
+                networkHelper.client.newCall(GET(site.url)).await().use { response ->
+                    val html = runInterruptible { response.peekBody(MAX_PAGE_SIZE).string() }
+                    findVideoSection(Jsoup.parse(html, response.request.url.toString()))
+                }
+            }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            logcat(LogPriority.WARN, e) { "Failed to look for videos on ${site.url}" }
+            null
+        }
+    }
+
+    private suspend fun getSites(contentWarning: ContentWarning?): List<VideoSite> {
+        val extensions = getMatchingExtensions(contentWarning)
+        val installed = extensions.installed.flatMap { (extension, sources) ->
+            sources.filterIsInstance<HttpSource>()
+                .mapNotNull { source ->
+                    // Left to the extension, which may fail
+                    val url = runCatching { source.getHomeUrl() }.getOrNull() ?: return@mapNotNull null
+                    VideoSite(source.id, source.name, url, extension)
+                }
+        }
+        val available = extensions.available.flatMap { extension ->
+            extension.sources.map { VideoSite(it.id, it.name, it.baseUrl, extension) }
+        }
+        return (installed + available)
+            .filterNot { isBlockedGenre(it.name) }
+            .filter { it.url.toHttpUrlOrNull() != null }
+            // The same website is often listed once per language
+            .distinctBy { it.url.toHttpUrl().host }
+    }
+
+    private suspend fun getMatchingExtensions(contentWarning: ContentWarning?): MatchingExtensions {
         if (extensionManager.availableExtensionsFlow.first().isEmpty()) {
             extensionManager.findAvailableExtensions()
         }
@@ -140,13 +217,21 @@ class GenreSearchViewModel(
 
         val installed = (extensions.loaded + extensions.updates.filterIsInstance<Extension.Loaded>())
             .filter { contentWarning == null || it.contentWarning == contentWarning }
-            .flatMap { extension ->
-                extension.sources
+            .map { extension ->
+                extension to extension.sources
                     .filter { it.legacyLang in enabledLanguages && "${it.id}" !in disabledSources }
-                    .map { source -> Target(extension.contentWarning, getSource = { source }) }
             }
         val available = extensions.available
             .filter { contentWarning == null || it.contentWarning == contentWarning }
+        return MatchingExtensions(installed, available)
+    }
+
+    private suspend fun getTargets(contentWarning: ContentWarning?): List<Target> {
+        val extensions = getMatchingExtensions(contentWarning)
+        val installed = extensions.installed.flatMap { (extension, sources) ->
+            sources.map { source -> Target(extension.contentWarning, getSource = { source }) }
+        }
+        val available = extensions.available
             .filter { it.libVersion in ExtensionLoader.SUPPORTED_LIB_VERSIONS }
             .map { extension ->
                 Target(
@@ -231,6 +316,19 @@ class GenreSearchViewModel(
         }
     }
 
+    private class MatchingExtensions(
+        val installed: List<Pair<Extension.Loaded, List<Source>>>,
+        val available: List<Extension.Available>,
+    )
+
+    /** A source whose website may have videos, at [url] once they're found. */
+    data class VideoSite(
+        val sourceId: Long,
+        val name: String,
+        val url: String,
+        val extension: Extension,
+    )
+
     private data class Target(
         val contentWarning: ContentWarning,
         val getSource: suspend () -> Source,
@@ -302,6 +400,7 @@ class GenreSearchViewModel(
         val genre: String? = null,
         val contentWarning: ContentWarning? = null,
         val mangas: List<Manga> = emptyList(),
+        val videoSites: List<VideoSite> = emptyList(),
         val searched: Int = 0,
         val total: Int = 0,
         val isLoading: Boolean = false,
@@ -313,6 +412,7 @@ class GenreSearchViewModel(
         const val PARALLEL_SEARCHES = 8
         const val RESULTS_PER_LOAD = 60
         const val FILTER_ATTEMPTS = 3
+        const val MAX_PAGE_SIZE = 2L * 1024 * 1024
         val SOURCE_TIMEOUT = 30.seconds
     }
 }

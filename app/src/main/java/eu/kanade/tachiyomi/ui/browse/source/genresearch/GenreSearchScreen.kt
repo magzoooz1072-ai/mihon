@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
@@ -25,15 +28,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.browse.ContentWarningFilter
+import eu.kanade.presentation.browse.components.BaseBrowseItem
+import eu.kanade.presentation.browse.components.ExtensionIcon
+import eu.kanade.presentation.browse.components.ExtensionPill
 import eu.kanade.presentation.browse.components.InLibraryBadge
+import eu.kanade.presentation.browse.components.label
 import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.library.components.CommonMangaItemDefaults
 import eu.kanade.presentation.library.components.MangaComfortableGridItem
+import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import mihon.core.navigation.LocalNavigator
 import mihon.core.navigation.MangaRoute
 import tachiyomi.domain.manga.model.Manga
@@ -52,12 +62,13 @@ private val commonGenres = listOf(
     "Historical", "Horror", "Isekai", "Josei", "Magic", "Manhua", "Manhwa", "Martial Arts", "Mature", "Mecha",
     "Medical", "Military", "Music", "Mystery", "Office Workers", "Psychological", "Reincarnation", "Revenge",
     "Romance", "School Life", "Sci-Fi", "Seinen", "Shoujo", "Shounen", "Slice of Life", "Sports", "Supernatural",
-    "Survival", "Thriller", "Time Travel", "Tragedy", "Webtoons", "Yaoi", "Yuri",
+    "Survival", "Thriller", "Time Travel", "Tragedy", "Video", "Webtoons", "Yaoi", "Yuri",
 )
 
 @Composable
 fun GenreSearchScreen() {
     val navigator = LocalNavigator.current
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val viewModel = metroViewModel<GenreSearchViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -112,6 +123,13 @@ fun GenreSearchScreen() {
                 stringRes = MR.strings.genre_search_blocked,
                 modifier = Modifier.padding(contentPadding),
             )
+            state.videoSites.isNotEmpty() -> VideoSites(
+                sites = state.videoSites,
+                contentPadding = contentPadding,
+                onClickSite = {
+                    context.startActivity(WebViewActivity.newIntent(context, it.url, it.sourceId, it.name))
+                },
+            )
             state.mangas.isNotEmpty() -> GenreSearchResults(
                 state = state,
                 contentPadding = contentPadding,
@@ -145,6 +163,42 @@ private fun GenreSuggestions(
                 onClick = { onSelect(genre) },
                 label = { Text(text = genre) },
             )
+        }
+    }
+}
+
+@Composable
+private fun VideoSites(
+    sites: List<GenreSearchViewModel.VideoSite>,
+    contentPadding: PaddingValues,
+    onClickSite: (GenreSearchViewModel.VideoSite) -> Unit,
+) {
+    LazyColumn(contentPadding = contentPadding) {
+        items(items = sites, key = { it.sourceId }) { site ->
+            BaseBrowseItem(
+                onClickItem = { onClickSite(site) },
+                icon = {
+                    ExtensionIcon(extension = site.extension, modifier = Modifier.size(40.dp))
+                },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = MaterialTheme.padding.medium),
+                ) {
+                    Text(text = site.name, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = site.url,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                site.extension.contentWarning.label?.let { label ->
+                    ExtensionPill(text = stringResource(label.title), color = label.color)
+                }
+            }
         }
     }
 }
