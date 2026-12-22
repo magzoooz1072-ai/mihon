@@ -1,0 +1,27 @@
+name: Build Manga Peek
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - peek
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: 'ubuntu-26.04'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # No -Pdist, which leaves telemetry and the update checker out
+      - run: ./gradlew assembleRelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manga-peek-arm64
+          path: app/build/outputs/apk/release/app-arm64-v8a-release.apk
+      - run: ./gradlew check --continue
