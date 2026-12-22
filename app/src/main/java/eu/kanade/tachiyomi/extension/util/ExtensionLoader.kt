@@ -99,15 +99,15 @@ internal object ExtensionLoader {
         File(getPrivateExtensionDir(context), "$pkgName.$PRIVATE_EXTENSION_EXTENSION").delete()
     }
 
-    private fun getPreviewDir(context: Context) = File(context.codeCacheDir, "ext_previews")
+    private fun getPreviewDir(context: Context) = File(context.filesDir, "ext_previews")
 
     fun getPreviewFile(context: Context, extension: Extension.Available): File {
         val dir = getPreviewDir(context).apply { mkdirs() }
         return File(dir, "${extension.pkgName}-${extension.versionCode}.apk")
     }
 
-    fun clearPreviews(context: Context) {
-        getPreviewDir(context).deleteRecursively()
+    fun getPreviewFiles(context: Context): List<File> {
+        return getPreviewDir(context).listFiles().orEmpty().sortedByDescending { it.lastModified() }
     }
 
     /**

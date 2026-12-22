@@ -40,6 +40,7 @@ import mihon.domain.extension.interactor.UpdateExtensionStores
 import mihon.domain.extension.model.ExtensionStore
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import java.util.Locale
@@ -63,6 +64,7 @@ class ExtensionManager(
     private val updateExtensionStores: UpdateExtensionStores,
     private val installer: ExtensionInstaller,
     private val extensionUpdateNotifier: ExtensionUpdateNotifier,
+    private val getFavorites: GetFavorites,
 ) {
 
     private val initialized = CompletableDeferred<Unit>()
@@ -95,19 +97,14 @@ class ExtensionManager(
     private val notLoadedExtensionMapFlow = MutableStateFlow(emptyMap<String, Extension.NotLoaded>())
     val notLoadedExtensionsFlow = notLoadedExtensionMapFlow.mapExtensionsWhenInitialized()
 
-    // Extensions browsed without being installed. They only live as long as the process does.
+    // Extensions browsed without being installed. Only those with library entries outlive the process.
     private val previewMutex = Mutex()
     private val previews = ConcurrentHashMap<String, Extension.Loaded>()
 
     init {
         scope.launch(Dispatchers.IO) {
-            previewMutex.withLock {
-                // Left over from an earlier run, nothing refers to them anymore
-                if (previews.isEmpty()) ExtensionLoader.clearPreviews(context)
-            }
-        }
-
-        scope.launch(Dispatchers.IO) {
+            // First, since sources can be looked up as soon as the installed extensions have loaded
+            restorePreviews()
             loadExtensions()
             ExtensionInstallReceiver(InstallationListener(), scope).register(context)
 
@@ -300,7 +297,37 @@ class ExtensionManager(
     }
 
     /**
-     * Makes the sources of an extension usable without installing it. Its apk is kept in the cache and
+     * Brings back the previews that library entries depend on and discards the rest.
+     */
+    private suspend fun restorePreviews() = previewMutex.withLock {
+        try {
+            val librarySourceIds = getFavorites.await().mapTo(HashSet()) { it.source }
+            ExtensionLoader.getPreviewFiles(context).forEach { file ->
+                val extension = when (val result = ExtensionLoader.loadPreview(context, file)) {
+                    is Extension.Loaded -> result
+                    // What keeps it from loading may be resolved later, such as its store being added back
+                    is Extension.NotLoaded -> return@forEach
+                    null -> {
+                        file.delete()
+                        return@forEach
+                    }
+                }
+
+                val current = previews[extension.pkgName]
+                val isOutdated = current != null && current.versionCode >= extension.versionCode
+                if (isOutdated || extension.sources.none { it.id in librarySourceIds }) {
+                    file.delete()
+                } else {
+                    previews[extension.pkgName] = extension
+                }
+            }
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Failed to restore previews" }
+        }
+    }
+
+    /**
+     * Makes the sources of an extension usable without installing it. Its apk is kept privately and
      * its sources are only known to [getPreviewSource], so they aren't listed among the installed ones.
      *
      * @throws Exception if the apk can't be downloaded, verified or loaded.
