@@ -9,7 +9,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import eu.kanade.presentation.browse.ExtensionPreviewSourceDialog
 import eu.kanade.presentation.browse.ExtensionScreen
 import eu.kanade.presentation.browse.PrivateExtensionUninstallDialog
 import eu.kanade.presentation.browse.UnsupportedExtensionDialog
@@ -52,7 +51,6 @@ fun extensionsTab(
             showUnsupportedDialog = true
         }
     }
-    var previewToOpen by remember { mutableStateOf<ExtensionsViewModel.Preview?>(null) }
 
     return TabContent(
         titleRes = MR.strings.label_extensions,
@@ -76,13 +74,8 @@ fun extensionsTab(
             }
 
             LaunchedEffect(Unit) {
-                extensionsViewModel.previewReady.collect { preview ->
-                    val source = preview.sources.singleOrNull()
-                    if (source != null) {
-                        navigator.push(BrowseSourceRoute(source.id, GetRemoteManga.QUERY_POPULAR))
-                    } else {
-                        previewToOpen = preview
-                    }
+                extensionsViewModel.previewReady.collect { sourceId ->
+                    navigator.push(BrowseSourceRoute(sourceId, GetRemoteManga.QUERY_POPULAR))
                 }
             }
 
@@ -117,6 +110,7 @@ fun extensionsTab(
                 },
                 onInstallExtension = installExtension,
                 onPreviewExtension = previewExtension,
+                onFilterByContentWarning = extensionsViewModel::filterByContentWarning,
                 onOpenExtension = { navigator.push(ExtensionDetailsRoute(it.pkgName)) },
                 onTrustExtension = { extensionsViewModel.trustExtension(it) },
                 onUninstallExtension = { extensionsViewModel.uninstallExtension(it) },
@@ -133,17 +127,6 @@ fun extensionsTab(
                     onDismissRequest = {
                         privateExtensionToUninstall = null
                     },
-                )
-            }
-
-            previewToOpen?.let { preview ->
-                ExtensionPreviewSourceDialog(
-                    preview = preview,
-                    onSelect = { source ->
-                        previewToOpen = null
-                        navigator.push(BrowseSourceRoute(source.id, GetRemoteManga.QUERY_POPULAR))
-                    },
-                    onDismissRequest = { previewToOpen = null },
                 )
             }
 

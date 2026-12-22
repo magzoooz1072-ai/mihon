@@ -3,6 +3,7 @@ package eu.kanade.presentation.browse
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,13 +14,14 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -50,7 +52,6 @@ import eu.kanade.presentation.util.rememberRequestPackageInstallsPermissionState
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
-import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionUiModel
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsViewModel
 import eu.kanade.tachiyomi.util.system.LocaleHelper
@@ -58,6 +59,7 @@ import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.launchRequestPackageInstallsPermission
 import mihon.core.navigation.ExtensionStoresRoute
 import mihon.core.navigation.LocalNavigator
+import mihon.domain.extension.model.ContentWarning
 import mihon.domain.extension.model.ExtensionStore
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Close
@@ -68,7 +70,6 @@ import mihon.icons.materialsymbols.rounded.Refresh
 import mihon.icons.materialsymbols.rounded.Settings
 import mihon.icons.materialsymbols.rounded.VerifiedUser
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.domain.source.model.legacyLang
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
 import tachiyomi.presentation.core.components.material.PullRefresh
@@ -97,6 +98,7 @@ fun ExtensionScreen(
     onOpenExtension: (Extension.Loaded) -> Unit,
     onClickUpdateAll: () -> Unit,
     onRefresh: () -> Unit,
+    onFilterByContentWarning: (ContentWarning?) -> Unit,
 ) {
     val navigator = LocalNavigator.current
 
@@ -108,22 +110,29 @@ fun ExtensionScreen(
         when {
             state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
             state.isEmpty -> {
-                val msg = if (!searchQuery.isNullOrEmpty()) {
+                val msg = if (!searchQuery.isNullOrEmpty() || state.contentWarning != null) {
                     MR.strings.no_results_found
                 } else {
                     MR.strings.empty_screen
                 }
-                EmptyScreen(
-                    stringRes = msg,
-                    modifier = Modifier.padding(contentPadding),
-                    actions = listOf(
-                        EmptyScreenAction(
-                            stringRes = MR.strings.extensionStores,
-                            icon = MaterialSymbols.Rounded.Settings,
-                            onClick = { navigator.push(ExtensionStoresRoute) },
+                Column(modifier = Modifier.padding(contentPadding)) {
+                    if (state.contentWarning != null) {
+                        ContentWarningFilter(
+                            selected = state.contentWarning,
+                            onSelect = onFilterByContentWarning,
+                        )
+                    }
+                    EmptyScreen(
+                        stringRes = msg,
+                        actions = listOf(
+                            EmptyScreenAction(
+                                stringRes = MR.strings.extensionStores,
+                                icon = MaterialSymbols.Rounded.Settings,
+                                onClick = { navigator.push(ExtensionStoresRoute) },
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
             }
             else -> {
                 ExtensionContent(
@@ -139,6 +148,7 @@ fun ExtensionScreen(
                     onTrustExtension = onTrustExtension,
                     onOpenExtension = onOpenExtension,
                     onClickUpdateAll = onClickUpdateAll,
+                    onFilterByContentWarning = onFilterByContentWarning,
                 )
             }
         }
@@ -159,6 +169,7 @@ private fun ExtensionContent(
     onTrustExtension: (Extension.NotLoaded) -> Unit,
     onOpenExtension: (Extension.Loaded) -> Unit,
     onClickUpdateAll: () -> Unit,
+    onFilterByContentWarning: (ContentWarning?) -> Unit,
 ) {
     val context = LocalContext.current
     var notLoadedState by remember { mutableStateOf<Extension.NotLoaded?>(null) }
@@ -176,6 +187,13 @@ private fun ExtensionContent(
                     },
                 )
             }
+        }
+
+        item(key = "extension-content-warning-filter") {
+            ContentWarningFilter(
+                selected = state.contentWarning,
+                onSelect = onFilterByContentWarning,
+            )
         }
 
         state.items.forEach { (header, items) ->
@@ -288,6 +306,33 @@ private fun ExtensionContent(
                     dismiss()
                 },
                 onDismissRequest = dismiss,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContentWarningFilter(
+    selected: ContentWarning?,
+    onSelect: (ContentWarning?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = MaterialTheme.padding.medium),
+        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+    ) {
+        listOf(
+            null to MR.strings.all,
+            ContentWarning.SAFE to MR.strings.ext_content_warning_safe,
+            ContentWarning.MIXED to MR.strings.ext_content_warning_mixed,
+            ContentWarning.NSFW to MR.strings.ext_content_warning_nsfw,
+        ).forEach { (contentWarning, label) ->
+            FilterChip(
+                selected = selected == contentWarning,
+                onClick = { onSelect(contentWarning) },
+                label = { Text(text = stringResource(label)) },
             )
         }
     }
@@ -648,42 +693,6 @@ private fun ExtensionTrustDialog(
         dismissButton = {
             TextButton(onClick = onClickDismiss) {
                 Text(text = stringResource(MR.strings.ext_uninstall))
-            }
-        },
-        onDismissRequest = onDismissRequest,
-    )
-}
-
-/**
- * Picks which source to browse when the extension being previewed has several, usually one per language.
- */
-@Composable
-fun ExtensionPreviewSourceDialog(
-    preview: ExtensionsViewModel.Preview,
-    onSelect: (Source) -> Unit,
-    onDismissRequest: () -> Unit,
-) {
-    val context = LocalContext.current
-    AlertDialog(
-        title = {
-            Text(text = preview.name)
-        },
-        text = {
-            LazyColumn {
-                items(items = preview.sources, key = { it.id }) { source ->
-                    Text(
-                        text = "${source.name} (${LocaleHelper.getSourceDisplayName(source.legacyLang, context)})",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(source) }
-                            .padding(vertical = 12.dp),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismissRequest) {
-                Text(text = stringResource(MR.strings.action_cancel))
             }
         },
         onDismissRequest = onDismissRequest,

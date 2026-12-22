@@ -330,12 +330,18 @@ class ExtensionManager(
      * Makes the sources of an extension usable without installing it. Its apk is kept privately and
      * its sources are only known to [getPreviewSource], so they aren't listed among the installed ones.
      *
+     * @param extension The listing to preview, narrowed down to the one source that was picked.
+     * @return the id of that source.
      * @throws Exception if the apk can't be downloaded, verified or loaded.
      */
-    suspend fun previewExtension(extension: Extension.Available): Extension.Loaded = previewMutex.withLock {
-        previews[extension.pkgName]
-            ?.takeIf { it.versionCode == extension.versionCode && extension.store.signingKey in it.signatures }
-            ?.let { return@withLock it }
+    suspend fun previewExtension(extension: Extension.Available): Long = previewMutex.withLock {
+        val sourceId = extension.sources.first().id
+        val isAlreadyLoaded = previews.values.any { preview ->
+            preview.versionCode == extension.versionCode &&
+                extension.store.signingKey in preview.signatures &&
+                preview.sources.any { it.id == sourceId }
+        }
+        if (isAlreadyLoaded) return@withLock sourceId
 
         val file = ExtensionLoader.getPreviewFile(context, extension)
         // A read-only file from an earlier attempt can't be written over
@@ -343,7 +349,10 @@ class ExtensionManager(
         try {
             installer.downloadVerified(extension, file)
             when (val result = ExtensionLoader.loadPreview(context, file)) {
-                is Extension.Loaded -> result.also { previews[extension.pkgName] = it }
+                is Extension.Loaded -> {
+                    check(result.sources.any { it.id == sourceId }) { "Source not found" }
+                    previews[result.pkgName] = result
+                }
                 is Extension.NotLoaded -> {
                     val reason = result.reason
                     throw Exception(
@@ -356,6 +365,7 @@ class ExtensionManager(
             file.delete()
             throw e
         }
+        sourceId
     }
 
     fun getPreviewSource(sourceId: Long): Source? {

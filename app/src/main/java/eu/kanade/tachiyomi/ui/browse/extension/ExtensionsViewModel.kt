@@ -16,7 +16,6 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
-import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.toast
@@ -44,9 +43,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.domain.extension.model.ContentWarning
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.source.model.legacyLang
 import tachiyomi.i18n.MR
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
@@ -68,8 +67,10 @@ class ExtensionsViewModel(
     private val previewJobs = ConcurrentHashMap<String, Job>()
 
     // Not replayed, so a preview that's ready after the user left the tab doesn't navigate on return
-    val previewReady: SharedFlow<Preview>
-        field = MutableSharedFlow<Preview>(extraBufferCapacity = 1)
+    val previewReady: SharedFlow<Long>
+        field = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+
+    private val contentWarningFilter = MutableStateFlow<ContentWarning?>(null)
 
     // Public so BrowseTab's search bar can observe it without subscribing to the whole state.
     val searchQuery: StateFlow<String?>
@@ -91,9 +92,13 @@ class ExtensionsViewModel(
             // No query is the common case on every open, so don't delay it
             .debounce { if (it.isNullOrEmpty()) Duration.ZERO else 0.25.seconds }
             .map { searchQueryPredicate(it ?: "") },
+        contentWarningFilter,
         currentDownloads,
         getExtensions.subscribe(),
-    ) { predicate, downloads, (_updates, _loaded, _available, _notLoaded) ->
+    ) { queryPredicate, contentWarning, downloads, (_updates, _loaded, _available, _notLoaded) ->
+        val predicate = { extension: Extension ->
+            (contentWarning == null || extension.contentWarning == contentWarning) && queryPredicate(extension)
+        }
         buildMap {
             val updates = _updates.filter(predicate).map(extensionMapper(downloads))
             if (updates.isNotEmpty()) {
@@ -128,11 +133,11 @@ class ExtensionsViewModel(
 
     val state: StateFlow<State> = combine(
         items,
-        searchQuery,
+        combine(searchQuery, contentWarningFilter, ::Pair),
         isRefreshing,
         preferences.extensionUpdatesCount.changes(),
         basePreferences.extensionInstaller.changes(),
-    ) { items, searchQuery, isRefreshing, updates, installer ->
+    ) { items, (searchQuery, contentWarning), isRefreshing, updates, installer ->
         State(
             isLoading = items == null,
             isRefreshing = isRefreshing,
@@ -140,6 +145,7 @@ class ExtensionsViewModel(
             updates = updates,
             installer = installer,
             searchQuery = searchQuery,
+            contentWarning = contentWarning,
         )
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), State())
@@ -183,6 +189,10 @@ class ExtensionsViewModel(
         searchQuery.update { query }
     }
 
+    fun filterByContentWarning(contentWarning: ContentWarning?) {
+        contentWarningFilter.value = contentWarning
+    }
+
     fun updateAllExtensions() {
         viewModelScope.launch(Dispatchers.IO) {
             state.value.items.values.flatten()
@@ -205,11 +215,7 @@ class ExtensionsViewModel(
 
         previewJobs[extension.pkgName] = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val enabledLanguages = preferences.enabledLanguages.get()
-                val sources = extensionManager.previewExtension(extension).sources
-                    .sortedByDescending { it.legacyLang in enabledLanguages }
-                check(sources.isNotEmpty()) { "No sources" }
-                previewReady.emit(Preview(extension.name, sources))
+                previewReady.emit(extensionManager.previewExtension(extension))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -271,11 +277,6 @@ class ExtensionsViewModel(
         extensionManager.trust(extension)
     }
 
-    data class Preview(
-        val name: String,
-        val sources: List<Source>,
-    )
-
     @Immutable
     data class State(
         val isLoading: Boolean = true,
@@ -284,6 +285,7 @@ class ExtensionsViewModel(
         val updates: Int = 0,
         val installer: BasePreferences.ExtensionInstaller? = null,
         val searchQuery: String? = null,
+        val contentWarning: ContentWarning? = null,
     ) {
         val isEmpty = items.isEmpty()
     }
